@@ -22,6 +22,8 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: main # always the newest files, also when an old run is started again
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
