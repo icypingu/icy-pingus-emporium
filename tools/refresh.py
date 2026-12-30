@@ -76,14 +76,39 @@ def set_code(a):
     m=re.fullmatch(r'([A-Z]+)-0*(\d+)',a)
     return f'{m[1]}{m[2]}' if m else a if re.fullmatch(r'[A-Z0-9/]{2,}',a) and a not in('DEMO','PROMO','PR') else ''
 HUES='Red Blue Yellow Green Black Purple White Fury Calm Mind Body Chaos Order '
-# read off the card's picture, as TCG Tracking lists no color for these
-SEEN={'BT11-012':'Red;Yellow','BT27-101':'Purple','ST10-01':'Purple','BT13-025':'Blue','BT13-022':'Blue','BT13-043':'Yellow','BT13-027':'Blue'}
 def color_of(p):
     'Colors printed on the card, joined with ; (Riftbound calls them domains, Grand Archive elements, Union Arena energy). Empty when it has none'
     e={re.sub(r'[^a-z]','',k.lower()):v for k,v in (p.get('ext_data') or {}).items()} if isinstance(p.get('ext_data'),dict) else {}
     v=next((e[k] for k in('color','domain','element','activationenergy') if e.get(k)),'')
     # written in several ways: Red;Blue, Red Blue or ['Red', 'Blue']
     return ';'.join(sorted({c.title() for c in re.findall('[A-Za-z]+',str(v))}-{'None','Colorless'},key=lambda c:(HUES+c+' ').index(c+' ')))
+cardno=lambda n:(re.match(r'[A-Z]+\d*-\d+',(n or '').replace(' ','')) or [''])[0]
+def level_of(p):
+    'Digimon only: the level, or the kind of card (Tamer, Option) when it has none'
+    e=p.get('ext_data');e=e if isinstance(e,dict) else {};v=str(e.get('LevelLv') or '').strip();t=e.get('CardType')
+    return v if v.isdigit() else t if t in('Tamer','Option') else ''
+DC='https://world.digimoncard.com/cards/?search=true&category='
+def bandai_facts(nums):
+    "Bandai's own card list, for new sets TCG Tracking has no details for yet: {card number: (color, level)}. One page holds a whole set"
+    out={};pages={}
+    def page(c):
+        t=get(DC+c,True).decode('utf-8','replace')
+        for b in re.split(r'class="cardNo">',t)[1:]:
+            f=lambda c:(re.search(r'class="%s">\s*([^<]*?)\s*<'%c,b) or ['',''])[1]
+            n=re.match(r'\s*([^\s<]+)',b)[1];lv=f('cardLv').replace('Lv.','');kind=f('cardType')
+            out.setdefault(n,(color_of({'ext_data':{'Color':' '.join(re.findall(r'cardColor_[a-z]+">([A-Za-z]+)<',b))}}),lv if lv.isdigit() else kind if kind in('Tamer','Option') else 'None'))
+        return t
+    try:
+        for c,t in re.findall(r'<option value="(\d{6})"[^>]*>([^<]*)',page('522040')):
+            m=re.search(r'\[([A-Z]+)-?0*(\d+)',t)
+            if m:pages.setdefault(m[1]+m[2],c)
+        todo={pages.get(re.sub(r'^([A-Z]+)0*(\d+)-.*',r'\1\2',n)) for n in nums}-{None}
+        with ThreadPoolExecutor(3) as ex:list(ex.map(page,todo))
+        # numbered promos sit on a few pages of their own
+        if any(n not in out for n in nums):
+            with ThreadPoolExecutor(3) as ex:list(ex.map(page,('522901','522905','522201')))
+    except Exception as e:print('Bandai card list not read:',e)
+    return out
 prices=lambda product,x:(near_mint(product,x,'mkt'),x.get('low'),near_mint(product,x,'low'))
 def main(out,files):
     out=Path(out);(out/'s').mkdir(parents=True,exist_ok=True)
@@ -171,21 +196,30 @@ def main(out,files):
         if not f.exists():
             try:f.write_bytes(get(CDN.replace('200w','400w')%p,True));new.append(f'h/{p}.jpg')
             except Exception:pass
-    # colors by product; a printing without one takes the color of another printing with the same card number, then the one it had last time
-    color={};same={};old={}
+    # color and Digimon level by product: its own, then another printing's with the same card number, then what it had last time, then Bandai's list
+    own={};same={};old={}
     if (out/'market.json').exists():
         for v in json.loads((out/'market.json').read_text()).get('cards',{}).values():
-            if len(v)>6:old[v[0]]=v[6]
-    num=lambda n:(re.match(r'[A-Z]+\d*-\d+',n or '') or [''])[0]
+            if len(v)>7:old[v[0]]=v[6:8]
     for (c,_),ps in cards.items():
         for p in ps:
-            x=color_of(p)
-            if x:color[p['id']]=x;n=num(p.get('number'));n and same.setdefault((c,n),set()).add(x)
+            own[p['id']]=x=(color_of(p),level_of(p) if c==63 else '');n=cardno(p.get('number'))
+            for i in(0,1):
+                if x[i] and n:same.setdefault((c,n,i),set()).add(x[i])
     cat={int(p):w[0] for w,ps in skus.items() for p in ps}
-    def tint(k):
-        p=found[k][0];n=num(stock[k][4]) if k in stock else '';t=same.get((cat.get(p),n),())
-        return color.get(p) or (next(iter(t)) if len(t)==1 else '') or (SEEN.get(n,'') if cat.get(p)==63 else '') or old.get(p,'')
-    cardmap={k:[v[0],v[1],place.get(str(v[0]),-1),*v[2:5],tint(k)] for k,v in found.items()}
+    def fact(k,i):
+        p=found[k][0];t=same.get((cat.get(p),cardno(stock[k][4]) if k in stock else '',i),())
+        return own.get(p,('',''))[i] or (next(iter(t)) if len(t)==1 else '') or old.get(p,('',''))[i]
+    facts={k:[fact(k,0),fact(k,1)] for k in found}
+    gaps={k:cardno(stock[k][4]) for k in stock if k in found and cat.get(found[k][0])==63 and cardno(stock[k][4]) and not all(facts[k])}
+    if gaps:
+        b=bandai_facts(set(gaps.values()))
+        for k,n in gaps.items():
+            if n in b:facts[k]=[x or y for x,y in zip(facts[k],b[n])]
+            # these two families of cards are always Options, and the LM ones are missing from the list
+            if not facts[k][1] and re.search(r'Memory Boost!|\bTraining\b',stock[k][2]):facts[k][1]='Option'
+        print(len(gaps),'Digimon cards looked up on the Bandai list, not found:',sorted({n for k,n in gaps.items() if not all(facts[k])}))
+    cardmap={k:[v[0],v[1],place.get(str(v[0]),-1),*v[2:5],*facts[k]] for k,v in found.items()}
     (out/'market.json').write_text(json.dumps({'at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'hero':[p for p in hero if (out/'h'/f'{p}.jpg').exists()],'alt':[p for p in hero if p in alt],'sets':codes,'cards':cardmap},separators=(',',':')))
     (out/'new.txt').write_text('\n'.join(['market.json']+new))
     print(f'{len(cardmap)} cards matched, {sum(v[1] is not None for v in found.values())} with a market price; stock rows {len(stock)}, unmatched {sum(k not in found for k in stock)}; {len(got)} new pictures on {len(new)} sheets, {len(todo)-len(got)} still missing')
