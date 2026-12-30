@@ -6,7 +6,7 @@ A public page for browsing the shop's trading cards. The site is everything in `
 
 **Update stock:** open `update.html` on the live site and follow its four steps.
 
-**Daily refresh:** the "Update the shop" action runs every day and after each stock upload. It gets prices and card pictures from [TCG Tracking](https://openapi.tcgtracking.com), then puts the site online. If an upload is damaged, the action stops and the live shop stays as it was.
+**Refresh:** the "Update the shop" action runs after each stock upload. To refresh prices without new stock, run it from the Actions tab. It gets prices and card pictures from [TCG Tracking](https://openapi.tcgtracking.com), then puts the site online. If an upload is damaged, the action stops and the live shop stays as it was.
 
 **First-time setup:** in the repository's Settings, open Pages and set Source to "GitHub Actions". Then run "Update the shop" from the Actions tab.
 

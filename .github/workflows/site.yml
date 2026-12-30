@@ -3,8 +3,6 @@ on:
   push:
     branches: [main]
     paths: ['site/**', 'tools/**', '.github/workflows/site.yml']
-  schedule:
-    - cron: '20 19 * * *' # every day, 11:20 AM Pacific in winter
   workflow_dispatch:
 permissions:
   contents: write
@@ -30,7 +28,7 @@ jobs:
       - name: Check the stock file
         run: python tools/check.py
       - name: Refresh prices and pictures
-        # if the price source is down, the shop still goes out with yesterday's prices
+        # if the price source is down, the shop still goes out with the last prices
         continue-on-error: true
         run: |
           pip install --quiet pillow
