@@ -75,6 +75,15 @@ def set_code(a):
     if m:return f'{m[1]}{m[2]}-{m[3]}'
     m=re.fullmatch(r'([A-Z]+)-0*(\d+)',a)
     return f'{m[1]}{m[2]}' if m else a if re.fullmatch(r'[A-Z0-9/]{2,}',a) and a not in('DEMO','PROMO','PR') else ''
+HUES='Red Blue Yellow Green Black Purple White Fury Calm Mind Body Chaos Order '
+# read off the card's picture, as TCG Tracking lists no color for these
+SEEN={'BT11-012':'Red;Yellow','BT27-101':'Purple','ST10-01':'Purple','BT13-025':'Blue','BT13-022':'Blue','BT13-043':'Yellow','BT13-027':'Blue'}
+def color_of(p):
+    'Colors printed on the card, joined with ; (Riftbound calls them domains, Grand Archive elements, Union Arena energy). Empty when it has none'
+    e={re.sub(r'[^a-z]','',k.lower()):v for k,v in (p.get('ext_data') or {}).items()} if isinstance(p.get('ext_data'),dict) else {}
+    v=next((e[k] for k in('color','domain','element','activationenergy') if e.get(k)),'')
+    # written in several ways: Red;Blue, Red Blue or ['Red', 'Blue']
+    return ';'.join(sorted({c.title() for c in re.findall('[A-Za-z]+',str(v))}-{'None','Colorless'},key=lambda c:(HUES+c+' ').index(c+' ')))
 prices=lambda product,x:(near_mint(product,x,'mkt'),x.get('low'),near_mint(product,x,'low'))
 def main(out,files):
     out=Path(out);(out/'s').mkdir(parents=True,exist_ok=True)
@@ -93,10 +102,16 @@ def main(out,files):
             if set_code(a):codes.setdefault(g,{})[s]=set_code(a)
             if i:want.add((c,i))
             else:miss.append(f'{g}: {s}')
+    def set_cards(w):
+        # only the sample cards can't do without this list; for real stock it only brings the colors
+        try:return get(f'{API}/{w[0]}/sets/{w[1]}/cards')['products']
+        except Exception:
+            if any(w==(c,s) for c,s,*_ in SAMPLES):raise
+            return []
     with ThreadPoolExecutor(6) as ex:
         skus=dict(zip(want,ex.map(lambda w:get(f'{API}/{w[0]}/sets/{w[1]}/skus')['products'],want)))
-        sets={(c,s) for c,s,*_ in SAMPLES}
-        cards=dict(zip(sets,ex.map(lambda w:get(f'{API}/{w[0]}/sets/{w[1]}/cards')['products'],sets)))
+        sets=want
+        cards=dict(zip(sets,ex.map(set_cards,sets)))
     found={}
     for i,(c,s,name,num,cnd) in enumerate(SAMPLES):
         ps=[p for p in cards[c,s] if re.sub(r' - \d+/\d+$','',re.sub(r' \(.*\)$','',p['name']))==name and (not num or (p['number'] or '').split('/')[0].lstrip('0')==num.lstrip('0'))]
@@ -156,7 +171,21 @@ def main(out,files):
         if not f.exists():
             try:f.write_bytes(get(CDN.replace('200w','400w')%p,True));new.append(f'h/{p}.jpg')
             except Exception:pass
-    cardmap={k:[v[0],v[1],place.get(str(v[0]),-1),*v[2:5]] for k,v in found.items()}
+    # colors by product; a printing without one takes the color of another printing with the same card number, then the one it had last time
+    color={};same={};old={}
+    if (out/'market.json').exists():
+        for v in json.loads((out/'market.json').read_text()).get('cards',{}).values():
+            if len(v)>6:old[v[0]]=v[6]
+    num=lambda n:(re.match(r'[A-Z]+\d*-\d+',n or '') or [''])[0]
+    for (c,_),ps in cards.items():
+        for p in ps:
+            x=color_of(p)
+            if x:color[p['id']]=x;n=num(p.get('number'));n and same.setdefault((c,n),set()).add(x)
+    cat={int(p):w[0] for w,ps in skus.items() for p in ps}
+    def tint(k):
+        p=found[k][0];n=num(stock[k][4]) if k in stock else '';t=same.get((cat.get(p),n),())
+        return color.get(p) or (next(iter(t)) if len(t)==1 else '') or (SEEN.get(n,'') if cat.get(p)==63 else '') or old.get(p,'')
+    cardmap={k:[v[0],v[1],place.get(str(v[0]),-1),*v[2:5],tint(k)] for k,v in found.items()}
     (out/'market.json').write_text(json.dumps({'at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'hero':[p for p in hero if (out/'h'/f'{p}.jpg').exists()],'alt':[p for p in hero if p in alt],'sets':codes,'cards':cardmap},separators=(',',':')))
     (out/'new.txt').write_text('\n'.join(['market.json']+new))
     print(f'{len(cardmap)} cards matched, {sum(v[1] is not None for v in found.values())} with a market price; stock rows {len(stock)}, unmatched {sum(k not in found for k in stock)}; {len(got)} new pictures on {len(new)} sheets, {len(todo)-len(got)} still missing')
