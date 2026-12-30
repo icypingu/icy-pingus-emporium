@@ -1,0 +1,58 @@
+name: Update the shop
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'tools/**', '.github/workflows/site.yml']
+  schedule:
+    - cron: '20 19 * * *' # every day, 11:20 AM Pacific in winter
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: site
+  cancel-in-progress: false
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Check the stock file
+        run: python tools/check.py
+      - name: Refresh prices and pictures
+        # if the price source is down, the shop still goes out with yesterday's prices
+        continue-on-error: true
+        run: |
+          pip install --quiet pillow
+          mkdir work && cp tools/sheets.json work/
+          if [ -f site/market.json ]; then cp site/market.json work/; fi
+          if [ -d site/h ]; then cp -r site/h work/; fi
+          python tools/refresh.py work site/stock.json --no-samples
+          cp work/sheets.json tools/
+          mkdir -p site/s site/h
+          cp -r work/s/. site/s/
+          cp -r work/h/. site/h/
+          cp work/market.json site/
+      - name: Save the new prices and pictures
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add site tools/sheets.json
+          git diff --cached --quiet || git commit --quiet -m 'Refresh prices and pictures'
+          git pull --quiet --rebase && git push --quiet
+      - name: Point the update page at this repository
+        run: sed -i "s#__REPO__#$GITHUB_REPOSITORY#" site/update.html
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5

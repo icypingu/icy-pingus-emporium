@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Update stock</title><link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e6f1f9;color:#1d1d1f;font:17px/1.5 -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif}
+main{max-width:620px;margin:auto;padding:44px 20px 70px}h1{font-size:40px;letter-spacing:-.03em;line-height:1.1;margin:0 0 8px}h2{font-size:21px;margin:0 0 6px}p{margin:0 0 14px}a{color:#0066cc}
+section{background:#fff;border-radius:20px;padding:24px;margin-top:18px}input{width:100%;min-height:46px;font:inherit;font-size:16px;padding:8px 0}
+.go{display:inline-flex;align-items:center;min-height:48px;border:0;border-radius:99px;background:#0071e3;color:#fff;font:inherit;font-weight:600;padding:10px 24px;cursor:pointer;text-decoration:none}.go:hover{background:#0077ed}:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #0071e3aa;outline-offset:3px}.soft{color:#56636f}#err{color:#b3261e;font-weight:500}#ok{font-weight:600}p:empty{display:none}section>:last-child{margin-bottom:0}
+</style></head><body><main>
+<h1>Update stock</h1><p class="soft">For the shop owner. Shoppers can’t change anything here, because the last step needs your GitHub sign-in.</p>
+<section><h2>1. Get your file from TCGplayer</h2><p>In the Seller Portal, open the Pricing tab and choose “Export From Live”.</p></section>
+<section><h2>2. Choose that file</h2><p>It’s read on your computer. Only what shoppers see is kept: card, set, condition, price and how many you have, plus TCGplayer’s own prices.</p><input id="file" type="file" accept=".csv,text/csv" aria-label="TCGplayer export file"><p id="err" role="alert"></p><p id="ok" role="status"></p></section>
+<section><h2>3. Save the stock file</h2><p>This downloads a file named <b>stock.json</b>. If your computer renames it, such as “stock (1).json”, change it back to stock.json.</p><button class="go" id="save" disabled>Save stock.json</button></section>
+<section><h2>4. Upload it to GitHub</h2><p>Drop stock.json on the page that opens, then press the green “Commit changes” button. The shop updates itself a few minutes later, with pictures and prices for new cards.</p><a class="go" id="gh" target="_blank" rel="noopener">Open the upload page</a></section>
+<p style="margin-top:24px"><a href="./">Back to the shop</a></p>
+</main><script>{
+const $=i=>document.getElementById(i),REPO='__REPO__';let out=null;
+$('gh').href='https://github.com/'+REPO+'/upload/main/site';
+const CFG=fetch('stock.json',{cache:'no-cache'}).then(x=>x.json()).catch(()=>({}));
+const parse=t=>{const out=[];let r=[],c='',q=false;for(let i=0;i<t.length;i++){const h=t[i];if(q){if(h==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=h}else if(h==='"')q=true;else if(h===','){r.push(c);c=''}else if(h==='\n'){r.push(c);out.push(r);r=[];c=''}else if(h!=='\r')c+=h}if(c||r.length){r.push(c);out.push(r)}return out};
+const read=async file=>{const t=parse((await file.text()).replace(/^\uFEFF/,'')),h=t[0].map(x=>x.trim().toLowerCase()),ix=n=>h.indexOf(n),c={id:ix('tcgplayer id'),game:ix('product line'),set:ix('set name'),name:ix('product name'),num:ix('number'),rar:ix('rarity'),cond:ix('condition'),mkt:ix('tcg market price'),low:ix('tcg low price'),price:ix('tcg marketplace price'),qty:ix('total quantity')};
+ const miss=['name','price','qty'].filter(k=>c[k]<0);if(miss.length)throw Error('This file is missing '+miss.map(k=>({name:'“Product Name”',price:'“TCG Marketplace Price”',qty:'“Total Quantity”'})[k]).join(', ')+'. Use the “Export From Live” file.');
+ const arts=['flame','drop','leaf','bolt','eye','moon','star','gem'],g=(r,k)=>(r[c[k]]??'').trim(),num=x=>parseFloat(x.replace(/[$,]/g,''))||0,seen=new Set(),rows=[];
+ for(const r of t.slice(1)){const name=g(r,'name'),qty=Math.floor(num(g(r,'qty'))),price=num(g(r,'price'));if(!name||qty<1||price<=0)continue;const k=g(r,'id')||[name,g(r,'set'),g(r,'num'),g(r,'cond')].join('|');if(seen.has(k))continue;seen.add(k);let z=0;for(const ch of name)z=(z*31+ch.charCodeAt())>>>0;rows.push([k,g(r,'game'),name,g(r,'set'),g(r,'num'),g(r,'rar'),g(r,'cond'),price,qty,arts[z%8],num(g(r,'mkt')),num(g(r,'low'))])}
+ if(!rows.length)throw Error('No in-stock cards with prices were found in this file.');
+
+ return rows};
+$('file').onchange=async e=>{const file=e.target.files[0];out=null;$('save').disabled=true;$('err').textContent=$('ok').textContent='';if(!file)return;
+ try{const rows=await read(file),old=await CFG;out={name:old.name||'Icy Pingu’s Emporium',url:old.url||'',at:Date.now(),rows};
+  let more='';if(old.rows){const o=new Map(old.rows.map(r=>[r[0],r]));let a=0,p=0;for(const r of rows){const x=o.get(r[0]);if(!x)a++;else{if(x[7]!==r[7])p++;o.delete(r[0])}}more=` Compared with the live shop: ${a} new, ${p} with a new price, ${o.size} gone.`}
+  $('ok').textContent=`${rows.length.toLocaleString()} listings ready.${more}`;$('save').disabled=false}catch(x){$('err').textContent=x.message||'That file could not be read.'}};
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'}));a.download='stock.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1e4)};
+}</script></body></html>
